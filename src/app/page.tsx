@@ -250,7 +250,7 @@ export default function HomePage() {
                 >
                   <option value="gemini-4-hydrogen">gemini-4-hydrogen (Recommended · Balanced Multimodal)</option>
                   <option value="gemini-4-neon">gemini-4-neon (Complex Reasoning)</option>
-                  <option value="gemini-3.5-flash-lite">gemini-3.5-flash-lite (Fast & Lightweight)</option>
+                  <option value="gemini-3.5-flash-lite">gemini-3.5-flash-lite (Fast · Use if 503 error)</option>
                 </select>
               </div>
 

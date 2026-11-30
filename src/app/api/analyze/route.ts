@@ -89,8 +89,23 @@ export async function POST(req: NextRequest) {
     await saveNotes(notes);
     return NextResponse.json({ notes });
   } catch (err) {
-    const message = err instanceof Error ? err.message : "Failed to analyze YouTube video";
-    const status = message.toLowerCase().includes("api key") ? 400 : 500;
+    const rawMessage = err instanceof Error ? err.message : "Failed to analyze YouTube video";
+    let message = rawMessage;
+    let status = 500;
+
+    if (rawMessage.toLowerCase().includes("api key") || rawMessage.toLowerCase().includes("authentication")) {
+      status = 400;
+    } else if (
+      rawMessage.includes("503") ||
+      rawMessage.includes("UNAVAILABLE") ||
+      rawMessage.includes("high demand") ||
+      rawMessage.includes("All models unavailable")
+    ) {
+      status = 503;
+      message =
+        "All Gemini models are currently overloaded (503). This is a temporary Google API issue — please wait 30–60 seconds and try again.";
+    }
+
     return NextResponse.json({ error: message }, { status });
   }
 }

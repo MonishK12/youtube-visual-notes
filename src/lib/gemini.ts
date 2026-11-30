@@ -260,6 +260,41 @@ function normalizeChart(raw: RawGeminiNotes["sections"][number]["chart"]): Chart
   };
 }
 
+const FALLBACK_MODELS = ["gemini-3.5-flash-lite", "gemini-4-neon"];
+
+function isOverloadedError(err: unknown): boolean {
+  const msg = err instanceof Error ? err.message : String(err);
+  return (
+    msg.includes("503") ||
+    msg.includes("UNAVAILABLE") ||
+    msg.includes("high demand") ||
+    msg.includes("overloaded") ||
+    msg.includes("capacity")
+  );
+}
+
+async function withModelFallback<T>(
+  primaryModel: string,
+  fn: (model: string) => Promise<T>
+): Promise<{ result: T; modelUsed: string }> {
+  const modelsToTry = [primaryModel, ...FALLBACK_MODELS.filter((m) => m !== primaryModel)];
+
+  for (let i = 0; i < modelsToTry.length; i++) {
+    const model = modelsToTry[i];
+    try {
+      const result = await fn(model);
+      return { result, modelUsed: model };
+    } catch (err) {
+      const overloaded = isOverloadedError(err);
+      const isLast = i === modelsToTry.length - 1;
+      if (!overloaded || isLast) throw err;
+      // Brief pause before trying next model
+      await new Promise((r) => setTimeout(r, 1200));
+    }
+  }
+  throw new Error("All models unavailable");
+}
+
 export async function generateNotesFromYouTube(params: {
   videoId: string;
   title: string;
@@ -271,7 +306,7 @@ export async function generateNotesFromYouTube(params: {
   model?: string;
 }): Promise<GeneratedNotes> {
   const ai = createClient(params.apiKey);
-  const model = params.model?.trim() || DEFAULT_GEMINI_MODEL;
+  const primaryModel = params.model?.trim() || DEFAULT_GEMINI_MODEL;
   const videoUrl = canonicalYouTubeUrl(params.videoId);
 
   const depthGuidance: Record<NoteDepth, string> = {
@@ -304,15 +339,17 @@ Requirements:
 6. **Detailed Explanation**: Do NOT write shallow bullet summaries. Explain *how* and *why* concepts work the way the speaker explains them, preserving examples, analogies, step-by-step logic, and LaTeX math ($...$ / $$...$$) or code blocks where relevant.
 7. **Active Recall Quiz**: Provide 3-5 thoughtful check-your-understanding questions with detailed answers and source timestamps.`;
 
-  const response = await ai.models.generateContent({
-    model,
-    contents: [createPartFromUri(videoUrl, "video/mp4"), prompt],
-    config: {
-      responseMimeType: "application/json",
-      responseSchema: notesResponseSchema,
-      temperature: 0.3,
-    },
-  });
+  const { result: response, modelUsed } = await withModelFallback(primaryModel, (model) =>
+    ai.models.generateContent({
+      model,
+      contents: [createPartFromUri(videoUrl, "video/mp4"), prompt],
+      config: {
+        responseMimeType: "application/json",
+        responseSchema: notesResponseSchema,
+        temperature: 0.3,
+      },
+    })
+  );
 
   const text = response.text;
   if (!text) {
@@ -359,7 +396,7 @@ Requirements:
     id: `${params.videoId}_${Date.now()}`,
     createdAt: new Date().toISOString(),
     depth: params.depth,
-    modelUsed: model,
+    modelUsed: modelUsed,
     video: {
       videoId: params.videoId,
       url: videoUrl,
@@ -391,7 +428,7 @@ export async function askFollowUpAboutVideo(params: {
   model?: string;
 }): Promise<string> {
   const ai = createClient(params.apiKey);
-  const model = params.model?.trim() || DEFAULT_GEMINI_MODEL;
+  const primaryModel = params.model?.trim() || DEFAULT_GEMINI_MODEL;
 
   const historyText = params.history
     .slice(-6)
@@ -409,13 +446,15 @@ ${historyText}
 
 User's Question: ${params.question}`;
 
-  const response = await ai.models.generateContent({
-    model,
-    contents: [createPartFromUri(params.videoUrl, "video/mp4"), prompt],
-    config: {
-      temperature: 0.35,
-    },
-  });
+  const { result: response } = await withModelFallback(primaryModel, (model) =>
+    ai.models.generateContent({
+      model,
+      contents: [createPartFromUri(params.videoUrl, "video/mp4"), prompt],
+      config: {
+        temperature: 0.35,
+      },
+    })
+  );
 
   return response.text || "I could not generate an answer for that question.";
 }
